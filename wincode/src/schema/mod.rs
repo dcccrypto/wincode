@@ -5481,4 +5481,109 @@ mod tests {
         *bytes.last_mut().unwrap() = 2; // corrupt the second bool
         assert!(deserialize::<Vec<bool>>(&bytes).is_err());
     }
+
+    #[test]
+    fn test_enum_struct_variant_field_hygiene() {
+        #[derive(SchemaWrite, SchemaRead, Debug, PartialEq, Eq)]
+        #[wincode(internal)]
+        enum CollidingFields {
+            Static {
+                dst: [u8; 4],
+                reader: u32,
+                discriminant: u16,
+                summed_sizes: u8,
+            },
+            Dynamic {
+                writer: u32,
+                total: String,
+                size: u64,
+                src: Vec<u8>,
+                #[wincode(skip)]
+                r#type: u8,
+            },
+            SkippedColliding {
+                #[wincode(skip(default_val = 7))]
+                dst: u32,
+                #[wincode(skip)]
+                writer: u32,
+                #[wincode(skip)]
+                total: u32,
+                value: u16,
+            },
+        }
+
+        let cases = [
+            CollidingFields::Static {
+                dst: [1, 2, 3, 4],
+                reader: 42,
+                discriminant: 9,
+                summed_sizes: 3,
+            },
+            CollidingFields::Dynamic {
+                writer: 10,
+                total: "hello".to_string(),
+                size: 99,
+                src: vec![5, 6, 7],
+                r#type: 0,
+            },
+            CollidingFields::SkippedColliding {
+                dst: 7,
+                writer: 0,
+                total: 0,
+                value: 123,
+            },
+        ];
+
+        for case in cases {
+            let bytes = serialize(&case).unwrap();
+            let decoded: CollidingFields = deserialize(&bytes).unwrap();
+            assert_eq!(decoded, case);
+        }
+
+        // Also check contextual enum struct variants with a field named `ctx`.
+        #[derive(Copy, Clone)]
+        struct AddOffset(u32);
+        struct OffsetU32;
+        unsafe impl<'de, C: ConfigCore> SchemaReadContext<'de, C, AddOffset> for OffsetU32 {
+            type Dst = u32;
+            const TYPE_META: TypeMeta = <u32 as SchemaRead<'de, C>>::TYPE_META;
+
+            fn read_with_context(
+                ctx: AddOffset,
+                reader: impl Reader<'de>,
+                dst: &mut MaybeUninit<Self::Dst>,
+            ) -> ReadResult<()> {
+                let raw = <u32 as SchemaRead<'de, C>>::get(reader)?;
+                dst.write(raw.wrapping_add(ctx.0));
+                Ok(())
+            }
+        }
+
+        #[derive(SchemaRead, Debug, PartialEq, Eq)]
+        #[wincode(internal, context = "AddOffset")]
+        enum ContextualColliding {
+            Variant {
+                #[wincode(with = "OffsetU32", context)]
+                ctx: u32,
+                #[wincode(with = "OffsetU32", context)]
+                dst: u32,
+                reader: u16,
+            },
+        }
+
+        let wire = serialize(&(0u32, 10u32, 20u32, 30u16)).unwrap();
+        let decoded = <ContextualColliding as SchemaReadContext<'_, DefaultConfig, AddOffset>>::get_with_context(
+            AddOffset(5),
+            wire.as_slice(),
+        )
+        .unwrap();
+        assert_eq!(
+            decoded,
+            ContextualColliding::Variant {
+                ctx: 15,
+                dst: 25,
+                reader: 30,
+            }
+        );
+    }
 }

@@ -208,10 +208,9 @@ fn impl_enum(
 
         match fields.style {
             style @ (Style::Struct | Style::Tuple) => {
-                // No prefix disambiguation needed, as we are matching on a discriminant integer.
-                let mut construct_idents = Vec::with_capacity(fields.len());
-                let read = fields.enum_members_iter(None)
-                    .map(|(field, ident)| {
+                let mut construct_fragments = Vec::with_capacity(fields.len());
+                let read = fields.enum_members_iter(Some("wincode_field_"))
+                    .map(|(field, binding)| {
                         let target = field.target_fully_qualified(TraitImpl::SchemaRead);
 
                         // Unfortunately we can't avoid temporaries for arbitrary enums, as Rust does not provide
@@ -223,23 +222,26 @@ fn impl_enum(
                         // their type (a la `#[repr(C)]`), or roll the dice on non-guaranteed layout -- so it would need to be opt-in.
                         let read = if let Some(mode) = &field.skip {
                             let val = mode.default_val_token_stream();
-                            quote! { let #ident = #val; }
+                            quote! { let #binding = #val; }
                         } else {
                             match &field.context {
                                 Some(_) => quote! {
-                                    let #ident = #target::get_with_context(ctx, #crate_name::io::Reader::by_ref(&mut reader))?;
+                                    let #binding = #target::get_with_context(ctx, #crate_name::io::Reader::by_ref(&mut reader))?;
                                 },
                                 None => quote! {
-                                    let #ident = #target::get(#crate_name::io::Reader::by_ref(&mut reader))?;
+                                    let #binding = #target::get(#crate_name::io::Reader::by_ref(&mut reader))?;
                                 }
                             }
                         };
-                        construct_idents.push(ident);
+                        if let Some(field_ident) = &field.ident {
+                            construct_fragments.push(quote! { #field_ident: #binding });
+                        } else {
+                            construct_fragments.push(quote! { #binding });
+                        }
                         read
                     })
                     .collect::<Vec<_>>();
 
-                // No prefix disambiguation needed, as we are matching on a discriminant integer.
                 let static_targets = fields.unskipped_iter().map(|field| {
                     let target = field.target_fully_qualified(TraitImpl::SchemaRead);
                     quote!(#target::TYPE_META)
@@ -247,11 +249,11 @@ fn impl_enum(
 
                 let constructor = if style.is_struct() {
                     quote! {
-                        Self::#variant_ident{#(#construct_idents),*}
+                        Self::#variant_ident{#(#construct_fragments),*}
                     }
                 } else {
                     quote! {
-                        Self::#variant_ident(#(#construct_idents),*)
+                        Self::#variant_ident(#(#construct_fragments),*)
                     }
                 };
 

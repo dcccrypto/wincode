@@ -140,19 +140,23 @@ fn impl_enum(
                 let mut size_count_idents = vec![];
 
                 let write = fields
-                    .enum_members_iter(None)
-                    .filter_map(|(field, ident)| {
+                    .enum_members_iter(Some("wincode_field_"))
+                    .filter_map(|(field, binding)| {
                         if field.skip.is_none() {
                             let target = field.target_fully_qualified(TraitImpl::SchemaWrite);
                             let write = quote! {
-                                #target::write(#crate_name::io::Writer::by_ref(&mut writer), #ident)?;
+                                #target::write(#crate_name::io::Writer::by_ref(&mut writer), #binding)?;
                             };
-                            pattern_fragments.push(quote! { #ident });
-                            size_count_idents.push(ident);
+                            if let Some(field_ident) = &field.ident {
+                                pattern_fragments.push(quote! { #field_ident: #binding });
+                            } else {
+                                pattern_fragments.push(quote! { #binding });
+                            }
+                            size_count_idents.push(binding);
                             Some(write)
                         } else {
-                            if style.is_struct() {
-                                pattern_fragments.push(quote! { #ident: _ });
+                            if let Some(field_ident) = &field.ident {
+                                pattern_fragments.push(quote! { #field_ident: _ });
                             } else {
                                 pattern_fragments.push(quote! { _ });
                             }

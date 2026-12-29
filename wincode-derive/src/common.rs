@@ -305,16 +305,16 @@ pub(crate) trait FieldsExt {
     /// If the field has a named identifier, return it.
     /// Otherwise (tuple struct), return an anonymous identifier.
     fn struct_members_iter(&self) -> impl Iterator<Item = (&Field, Member)>;
-    /// Get an iterator over the fields and their identifiers for the enum members.
+    /// Get an iterator over the fields and synthetic local binding identifiers for enum members.
     ///
-    /// If the field has a named identifier, return it.
-    /// Otherwise (tuple enum), return an anonymous identifier.
+    /// Using generated binding identifiers avoids collisions between struct-variant field names
+    /// and macro-generated parameters or locals (e.g. `dst`, `reader`, `writer`, `total`, `ctx`).
     ///
     /// Note this is unnecessary for unit enums, as they will not have fields.
     fn enum_members_iter(
         &self,
         prefix: Option<&str>,
-    ) -> impl Iterator<Item = (&Field, Cow<'_, Ident>)> + Clone;
+    ) -> impl Iterator<Item = (&Field, Ident)> + Clone;
     /// Get an iterator over the fields that do not have `skip` attribute.
     fn unskipped_iter(&self) -> impl Iterator<Item = &Field> + Clone;
     /// Get an iterator over the unskipped fields that contain a lifetime parameter.
@@ -367,20 +367,14 @@ impl FieldsExt for Fields<Field> {
     fn enum_members_iter(
         &self,
         prefix: Option<&str>,
-    ) -> impl Iterator<Item = (&Field, Cow<'_, Ident>)> + Clone {
+    ) -> impl Iterator<Item = (&Field, Ident)> + Clone {
         let mut alpha = anon_ident_iter(prefix);
         self.iter().map(move |field| {
             (
                 field,
-                if let Some(ident) = &field.ident {
-                    Cow::Borrowed(ident)
-                } else {
-                    Cow::Owned(
-                        alpha
-                            .next()
-                            .expect("alpha iterator should never be exhausted"),
-                    )
-                },
+                alpha
+                    .next()
+                    .expect("alpha iterator should never be exhausted"),
             )
         })
     }
